@@ -1,0 +1,5 @@
+Wildcard Queries
+
+A wildcard query such as mon* or *tion matches every vocabulary term that fits the pattern. A trailing wildcard is answered with a B-tree or sorted dictionary by finding the range of terms between mon and moo. A leading wildcard uses a second tree built on reversed terms.
+
+General patterns such as m*nse need other structures. The permuterm index adds a $ end marker to each term and stores every rotation, so the query is rotated until the wildcard is at the end. The k-gram index maps each character k-gram, for example the bigrams $m, mo and on, to the terms that contain it; the query's k-grams are intersected and a final filter removes terms that do not match the full pattern.

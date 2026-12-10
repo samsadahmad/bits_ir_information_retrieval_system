@@ -16,7 +16,10 @@ from typing import Iterable
 import streamlit as st
 
 from dictionary_search import run_benchmark
-from normalization_evaluation import evaluate_normalizations
+from normalization_evaluation import evaluate_normalizations, evaluate_preprocessing_settings
+from tolerant_retrieval import (
+    TolerantIndex, WILDCARD_EXAMPLES, edit_distance, kgrams, run_correction_experiment, soundex,
+)
 
 try:
     import pandas as pd
@@ -89,6 +92,26 @@ def load_dataset(path: Path) -> list[dict]:
     if len(document_ids) != len(set(document_ids)):
         raise ValueError("The dataset contains duplicate document IDs. Make each document ID unique.")
     return documents
+
+
+def dataset_signature(path: Path) -> tuple:
+    """Names, sizes and modification times, so the cache refreshes when files change."""
+    if not path.is_dir():
+        return ()
+    return tuple(
+        (p.name, p.stat().st_size, p.stat().st_mtime_ns)
+        for p in sorted(path.iterdir()) if p.is_file()
+    )
+
+
+@st.cache_data(show_spinner="Loading documents...")
+def load_dataset_cached(path_text: str, signature: tuple) -> list[dict]:
+    return load_dataset(Path(path_text))
+
+
+@st.cache_data(show_spinner="Reading uploaded file...")
+def read_document_file_cached(name: str, raw: bytes) -> list[dict]:
+    return read_document_file(name, raw)
 
 
 def tokenize(text: str) -> list[str]:
@@ -189,6 +212,11 @@ def build_indexes(docs, remove_stop=True, hyphen_mode="split", method="Stemming"
     return terms, positions, inverted, biword
 
 
+@st.cache_data(show_spinner="Building indexes...")
+def build_indexes_cached(docs, remove_stop=True, hyphen_mode="split", method="Stemming"):
+    return build_indexes(docs, remove_stop, hyphen_mode, method)
+
+
 def phrase_match(words: list[str], phrase: list[str]) -> bool:
     return any(words[i:i + len(phrase)] == phrase for i in range(len(words) - len(phrase) + 1))
 
@@ -212,23 +240,19 @@ def search_phrase(query, terms, biword, positions, mode):
     return result
 
 
-def edit_distance(a, b):
-    row = list(range(len(b) + 1))
-    for i, ca in enumerate(a, 1):
-        new = [i]
-        for j, cb in enumerate(b, 1):
-            new.append(min(new[-1] + 1, row[j] + 1, row[j - 1] + (ca != cb)))
-        row = new
-    return row[-1]
+def tokenize_tolerant_query(query: str, hyphen_mode: str) -> list[str]:
+    """Like tokenize, but keeps * so wildcard patterns survive."""
+    tokens = re.findall(r"[A-Za-z0-9*]+(?:['-][A-Za-z0-9*]+)*", query)
+    return handle_hyphens(lowercase_tokens(tokens), hyphen_mode)
 
 
-def fuzzy_terms(query, vocabulary, limit=5):
-    q = lowercase_tokens(tokenize(query))
-    suggestions = []
-    for word in q:
-        ranked = sorted(((edit_distance(word, term), term) for term in vocabulary), key=lambda x: (x[0], x[1]))
-        suggestions.append(ranked[0][1] if ranked and ranked[0][0] <= max(2, len(word) // 3) else word)
-    return suggestions
+@st.cache_resource(show_spinner="Building k-gram and Soundex indexes...")
+def build_tolerant_index(docs, hyphen_mode="split") -> TolerantIndex:
+    """Index the surface word forms (before stop-word removal and stemming)."""
+    counts = Counter()
+    for doc in docs:
+        counts.update(handle_hyphens(lowercase_tokens(tokenize(doc["text"])), hyphen_mode))
+    return TolerantIndex(counts)
 
 
 def load_stylesheet(path: Path) -> str:
@@ -254,7 +278,7 @@ def render_table(rows: list[dict]) -> None:
 def render_document_preview(doc: dict, key: str) -> None:
     st.caption(f'{doc["type"]} · Document ID: {doc["id"]}')
     if doc["text"].strip():
-        st.text_area("Extracted document text", doc["text"], height=420, disabled=True, key=key)
+        st.text_area("Extracted document text", doc["text"], height=420, disabled=True, key=f"{key}_{doc['id']}")
     else:
         st.info("No text could be extracted from this document.")
 
@@ -275,7 +299,14 @@ st.markdown(
 
 with st.sidebar:
     st.header("Collection and options")
-    uploaded = st.file_uploader("Upload JSON / TXT / CSV / XLSX / PDF / DOCX", type=["json", "txt", "md", "csv", "xlsx", "pdf", "docx"])
+    uploaded = st.file_uploader(
+        "Upload a document collection (PDF / DOCX / XLSX / CSV / TXT / MD / JSON)",
+        type=["json", "txt", "md", "csv", "xlsx", "pdf", "docx"],
+        accept_multiple_files=True,
+        help="Select one or more files. The uploaded files replace the default collection for this "
+             "session; remove them to return to the default collection.",
+    )
+    upload_status = st.empty()
     st.subheader("Preprocessing")
     remove_stop = st.checkbox(
         "Remove stop words",
@@ -308,16 +339,28 @@ with st.sidebar:
     st.caption("Options apply to the search and analysis tools.")
 
 try:
-    docs = read_uploaded(uploaded) if uploaded else load_dataset(DEFAULT_DATASET)
+    if uploaded:
+        docs = [doc for file in uploaded for doc in read_document_file_cached(file.name, file.getvalue())]
+        duplicate_ids = sorted(doc_id for doc_id, count in Counter(d["id"] for d in docs).items() if count > 1)
+        if duplicate_ids:
+            raise ValueError("Uploaded files contain duplicate document IDs: " + ", ".join(duplicate_ids[:10]))
+        if not docs:
+            raise ValueError("The uploaded files contain no documents.")
+    else:
+        docs = load_dataset_cached(str(DEFAULT_DATASET), dataset_signature(DEFAULT_DATASET))
 except (ValueError, json.JSONDecodeError) as exc:
     st.error(str(exc))
     st.stop()
+if uploaded:
+    upload_status.success(f"Uploaded collection: {len(docs)} documents from {len(uploaded)} file(s).")
+else:
+    upload_status.info(f"Default collection: {len(docs)} documents from the dataset folder.")
 pdfs_without_text = [
     doc for doc in docs
     if doc["type"] == "PDF" and not tokenize(doc["text"])
 ]
 try:
-    terms, positions, inverted, biword = build_indexes(docs, remove_stop, hyphen_mode, method)
+    terms, positions, inverted, biword = build_indexes_cached(docs, remove_stop, hyphen_mode, method)
 except LemmatizationSetupError as exc:
     st.error(str(exc))
     st.stop()
@@ -393,7 +436,9 @@ with overview:
     d.metric("Indexed tokens", sum(map(len, terms.values())))
     st.subheader("Document collection")
     render_table([{"ID": d["id"], "Title": d["title"], "Type": d["type"], "Tokens": len(terms[d["id"]])} for d in docs])
-    st.info("The default collection includes 60 IR/ML teaching documents and other supported files in the dataset folder. Uploading a file replaces the collection for the current session.")
+    type_counts = Counter(d["type"] for d in docs)
+    st.write("**Documents by format:** " + ", ".join(f"{kind} {count}" for kind, count in sorted(type_counts.items())))
+    st.info("The default collection is every supported file in the dataset folder: lecture PDFs, Word documents, an Excel glossary, a CSV file, text and Markdown notes, and a JSON file of short notes. Spreadsheet rows and JSON entries are indexed as separate documents. Uploading one or more files in the sidebar replaces the collection for the current session.")
 with documents_tab:
     st.subheader("Browse document contents")
     selected_doc = st.selectbox(
@@ -410,45 +455,61 @@ with preprocess_tab:
     hyphen_handled_tokens = handle_hyphens(lowercased_tokens, hyphen_mode)
     stop_filtered_tokens = remove_stop_words(hyphen_handled_tokens, remove_stop)
     processed = terms[sample["id"]]
-    st.write("**Raw text**", sample["text"])
-    st.write("**Tokenization**", raw_tokens)
-    st.write("**Lowercasing**", lowercased_tokens)
-    st.write(f"**Hyphen handling ({hyphen_mode})**", hyphen_handled_tokens)
-    st.write(
-        f"**Stop-word removal ({'on' if remove_stop else 'off'})**",
-        stop_filtered_tokens,
-    )
-    st.write(f"**After {method.lower()}**", processed)
+    with st.expander("Raw text", expanded=False):
+        st.write(sample["text"])
+    shown_tokens = st.slider("Tokens to show per stage", 10, 80, 30, step=5)
+    stages = [
+        ("1. Tokenization", raw_tokens),
+        ("2. Lowercasing", lowercased_tokens),
+        (f"3. Hyphen handling ({hyphen_mode})", hyphen_handled_tokens),
+        (f"4. Stop-word removal ({'on' if remove_stop else 'off'})", stop_filtered_tokens),
+        (f"5. {method}", processed),
+    ]
+    render_table([
+        {"Stage": name, "Tokens": len(tokens), "Unique": len(set(tokens)),
+         f"First {shown_tokens} tokens": " · ".join(tokens[:shown_tokens])}
+        for name, tokens in stages
+    ])
+    changed = [
+        {"Before": before, "After": after}
+        for before, after in sorted({
+            (word, normalized) for word, normalized in zip(stop_filtered_tokens, processed)
+            if word != normalized
+        })
+    ][:25]
+    if changed:
+        st.write(f"**Words changed by {method.lower()}** (first 25):")
+        render_table(changed)
+
     st.subheader("Inverse index representation")
-    st.json({term: sorted(ids) for term, ids in list(inverted.items())[:80]})
+    index_filter = st.text_input("Show index entries for terms starting with", "index",
+                                 key="index_filter").strip().lower()
+    index_terms = [term for term in vocabulary if term.startswith(index_filter)][:40]
+    render_table([
+        {"Term": term, "Document frequency": len(inverted[term]),
+         "Posting list (document IDs)": ", ".join(sorted(inverted[term])[:12])
+                                        + (" ..." if len(inverted[term]) > 12 else "")}
+        for term in index_terms
+    ])
     st.subheader("Stemming vs lemmatization: retrieval quality")
     st.caption(
         "Both methods use the current stop-word and hyphen settings and ranked-AND "
         "matching. The evaluation treats every document not listed as relevant "
         "for a query as non-relevant. Supply complete judgments for the chosen collection."
     )
-    curated_path = DEFAULT_DATASET / "corpus.json"
-    curated_docs = read_document_file("corpus.json", curated_path.read_bytes()) if curated_path.is_file() else []
-    current_by_id = {doc["id"]: doc for doc in docs}
-    curated_available = bool(curated_docs) and all(
-        doc["id"] in current_by_id
-        and current_by_id[doc["id"]]["text"] == doc["text"]
-        and current_by_id[doc["id"]]["title"] == doc["title"]
-        for doc in curated_docs
-    )
-    evaluation_options = ["Current collection"]
-    if curated_available:
-        evaluation_options.insert(0, "Judged teaching corpus (60 documents)")
-    evaluation_scope = st.selectbox("Evaluation collection", evaluation_options)
-    if evaluation_scope == "Judged teaching corpus (60 documents)":
-        evaluation_docs = [current_by_id[doc["id"]] for doc in curated_docs]
+    judged_label = f"Default collection with supplied judgments ({len(docs)} documents)"
+    evaluation_options = ["Custom judgments"]
+    if not uploaded and (ROOT / "evaluation_queries.json").is_file():
+        evaluation_options.insert(0, judged_label)
+    evaluation_scope = st.selectbox("Evaluation judgments", evaluation_options)
+    evaluation_docs = docs
+    if evaluation_scope == judged_label:
         initial_judgments = (ROOT / "evaluation_queries.json").read_text(encoding="utf-8")
         st.caption(
-            "The supplied judgments identify notes whose main topic matches each intent. "
-            "The PDF and TXT in the default collection are excluded because they are not judged."
+            "The supplied judgments cover every document in the default collection: for each "
+            "query, the listed documents are those whose main topic matches the stated intent."
         )
     else:
-        evaluation_docs = docs
         initial_judgments = "[]"
         st.caption(
             "Enter judgments for the current collection as a JSON list. Example: "
@@ -490,9 +551,39 @@ with preprocess_tab:
                 f"{conclusion} This conclusion applies only to the selected documents, "
                 "queries, relevance judgments and preprocessing settings."
             )
+    st.subheader("Which preprocessing settings improve retrieval quality?")
+    st.caption(
+        "Runs the supplied judgments under all 12 combinations of stop-word removal (kept / removed), "
+        "hyphen handling (split / join) and normalization (none / stemming / lemmatization), with "
+        "ranked-AND matching. Lowercasing is applied in every setting. Lemmatization settings take a "
+        "few seconds each."
+    )
+    if st.button("Compare preprocessing settings", disabled=evaluation_scope != judged_label):
+        settings = [
+            (f"stop words {'removed' if stop else 'kept'}, hyphens {hyphen}, "
+             f"{'no normalization' if norm == 'None' else norm.lower()}",
+             {"remove_stop": stop, "hyphen_mode": hyphen, "method": norm})
+            for stop in (False, True) for hyphen in ("split", "join")
+            for norm in ("None", "Stemming", "Lemmatization")
+        ]
+        try:
+            with st.spinner("Indexing the collection under each setting..."):
+                setting_rows = evaluate_preprocessing_settings(
+                    docs, json.loads((ROOT / "evaluation_queries.json").read_text(encoding="utf-8")),
+                    lambda text, **options: process(text, **options), settings,
+                )
+        except LemmatizationSetupError as exc:
+            st.error(f"Cannot run comparison: {exc}")
+        else:
+            render_table([
+                {key: f"{value:.3f}" if isinstance(value, float) else value for key, value in row.items()}
+                for row in setting_rows
+            ])
+            best = max(setting_rows, key=lambda row: row["Macro F1"])
+            st.write(f"Highest macro F1: **{best['Setting']}** ({best['Macro F1']:.3f}).")
 with phrase_tab:
     st.subheader("Biword and positional phrase search")
-    phrase_query = st.text_input("Enter a phrase", "information retrieval")
+    phrase_query = st.text_input("Enter a phrase", "new york city")
     phrase = " ".join(process(phrase_query, remove_stop, hyphen_mode, method))
     biword_result = search_phrase(phrase, terms, biword, positions, "Biword")
     positional_result = search_phrase(phrase, terms, biword, positions, "Positional")
@@ -514,22 +605,110 @@ with phrase_tab:
         render_table([d for d in docs if d["id"] in positional_result])
     st.write("Biword false positives for this query:", ", ".join(sorted(false_positives)) or "None")
     with st.expander("Representation and interpretation"):
-        st.write("Biword sample:", {k: sorted(v) for k, v in list(biword.items())[:20]})
-        st.write("Positional sample:", {k: dict(v) for k, v in list(positions.items())[:2]})
+        phrase_terms = phrase.split()
+        st.write("**Biword index entries for this phrase**")
+        render_table([
+            {"Biword": pair, "Document frequency": len(biword.get(pair, ())),
+             "Posting list": ", ".join(sorted(biword.get(pair, set()))) or "(none)"}
+            for pair in (" ".join(phrase_terms[i:i + 2]) for i in range(len(phrase_terms) - 1))
+        ])
+        st.write("**Positional index entries for these terms** (documents returned by either index)")
+        render_table([
+            {"Document": doc_id,
+             **{term: ", ".join(map(str, positions[doc_id].get(term, [])[:10])) or "-"
+                for term in phrase_terms},
+             "Full phrase found": "yes" if doc_id in positional_result else "no"}
+            for doc_id in sorted(biword_result | positional_result)
+        ])
         st.warning("Biword indexes can produce false positives for phrases longer than two words because adjacent bigrams may be present in different positions. Positional indexes enforce one consistent start position and are therefore more accurate.")
         st.write(
-            'Example: for the query "new york city", the document "new york is big york city" '
-            'contains both biwords ("new york" and "york city") but not the complete phrase. '
-            "The biword index returns it; the positional index does not."
+            'Example from this collection: for the query "new york city", document J09 ("A user in '
+            'New York searched ... York City Council pages") contains both biwords "new york" and '
+            '"york city" at different positions but not the complete phrase, so the biword index '
+            "returns it and the positional index does not. J10 contains the real phrase and is "
+            'returned by both. The query "inverted index construction" behaves the same way for J01.'
         )
 with tolerant_tab:
-    st.subheader("Spelling and edit-distance correction")
-    tolerant_query = st.text_input("Try an imperfect query", "retrievel algorihm")
-    corrected = fuzzy_terms(tolerant_query, vocabulary)
-    st.write("Suggested correction:", " ".join(corrected))
-    corrected_ids = set().union(*(inverted.get(x, set()) for x in corrected))
-    render_table([d for d in docs if d["id"] in corrected_ids])
-    st.caption("Correction uses minimum Levenshtein edit distance over the indexed vocabulary; a K-gram index is recommended for scaling this step.")
+    st.subheader("Tolerant retrieval: wildcards, spelling and phonetic correction")
+    tolerant_index = build_tolerant_index(docs, hyphen_mode)
+    st.caption(
+        "Each query word is resolved by the first technique that applies: a wildcard pattern is "
+        "expanded with a character bigram (k = 2) index; a known word is kept; stop words, words of "
+        "one or two letters and numbers are never corrected; otherwise the k-gram index proposes "
+        "candidates (Jaccard ≥ 0.2) and the closest by Levenshtein distance is chosen (at most 1 edit "
+        "for words up to 4 letters, 2 up to 8, 3 for longer words; ties go to the more frequent word). "
+        "If no candidate is close enough, Soundex is tried. Corrected words are then preprocessed "
+        "with the sidebar settings and documents must match every query word."
+    )
+    st.write("Examples: `retrievel algorihm`, `reinforcment lerning polcy`, `lemmat*`, `re*al`, `fonetic matchng`")
+    tolerant_query = st.text_input("Try an imperfect query", "reinforcment lerning polcy")
+    resolved = [tolerant_index.correct_token(word, STOP_WORDS)
+                for word in tokenize_tolerant_query(tolerant_query, hyphen_mode)]
+    render_table([
+        {
+            **{key: value for key, value in row.items() if key != "Terms"},
+            "Resolved to": ", ".join(row["Terms"][:12]) + (" ..." if len(row["Terms"]) > 12 else "")
+                           or "(nothing)",
+        }
+        for row in resolved
+    ])
+    word_doc_sets = []
+    for row in resolved:
+        index_terms = {term for word in row["Terms"]
+                       for term in process(word, remove_stop, hyphen_mode, method)}
+        if index_terms:  # words removed by preprocessing (for example stop words) do not filter
+            word_doc_sets.append(set().union(*(inverted.get(term, set()) for term in index_terms)))
+    corrected_ids = set.intersection(*word_doc_sets) if word_doc_sets else set()
+    st.write("**Corrected query:** " + " ".join(
+        row["Terms"][0] if len(row["Terms"]) == 1 else "(" + " OR ".join(row["Terms"][:5])
+        + (" ..." if len(row["Terms"]) > 5 else "") + ")"
+        for row in resolved if row["Terms"]) + f" · {len(corrected_ids)} matching documents")
+    render_table([{"ID": d["id"], "Title": d["title"], "Type": d["type"]}
+                  for d in docs if d["id"] in corrected_ids])
+
+    with st.expander("K-gram index and Soundex details"):
+        detail_word = st.text_input("Inspect a word", "retrievel", key="kgram_word")
+        if detail_word.strip():
+            word = detail_word.strip().lower()
+            grams = sorted(kgrams(word, tolerant_index.k))
+            st.write(f"**Bigrams of `{word}` in the k-gram index**")
+            render_table([
+                {"Bigram": gram, "Terms containing it": len(tolerant_index.kgram_index.get(gram, ())),
+                 "Examples": ", ".join(sorted(tolerant_index.kgram_index.get(gram, set()),
+                                              key=lambda t: -tolerant_index.counts[t])[:6])}
+                for gram in grams
+            ])
+            candidates = tolerant_index.kgram_candidates(word)
+            st.write(
+                f"K-gram candidates with Jaccard ≥ 0.2: {len(candidates)} of "
+                f"{len(tolerant_index.vocabulary)} vocabulary words need an edit-distance check."
+            )
+            closest = sorted(candidates, key=lambda t: (edit_distance(word, t), -tolerant_index.counts[t]))[:10]
+            render_table([{"Candidate": t, "Edit distance": edit_distance(word, t),
+                           "Soundex": soundex(t), "Frequency": tolerant_index.counts[t]} for t in closest])
+            st.write(f"Soundex code of `{word}`: {soundex(word)}; words with the same code:",
+                     ", ".join(sorted(tolerant_index.soundex_index.get(soundex(word), ()))[:20]) or "none")
+        st.write("Wildcard examples:")
+        render_table([
+            {"Pattern": pattern, "Matches": len(matches),
+             "Most frequent matches": ", ".join(matches[:8])}
+            for pattern in WILDCARD_EXAMPLES
+            for matches in [tolerant_index.wildcard(pattern)]
+        ])
+
+    st.subheader("Experiment: correcting known misspellings")
+    st.caption(
+        "Runs three correction methods on a fixed list of misspelled words whose intended word "
+        "occurs in the collection, and reports accuracy, the number of vocabulary words compared "
+        "and the mean time per word."
+    )
+    if st.button("Run tolerant retrieval experiment"):
+        experiment_rows, experiment_summary = run_correction_experiment(tolerant_index)
+        render_table(experiment_rows)
+        render_table([
+            {key: f"{value:.3f}" if isinstance(value, float) else value for key, value in row.items()}
+            for row in experiment_summary
+        ])
 with benchmark_tab:
     st.subheader("Dictionary search experiment")
     st.caption(
@@ -538,7 +717,7 @@ with benchmark_tab:
         "Times are averages of 1,000 repetitions per query, excluding index construction."
     )
     benchmark_queries = st.text_area(
-        "Benchmark queries", "retrieval\nindex\nstreamlit\nphrase\nranking",
+        "Benchmark queries", "retrieval\nindex\npolicy\nphrase\nranking\nnonexistentterm",
         key="benchmark_queries",
     )
     if st.button("Run dictionary benchmark"):
@@ -569,10 +748,11 @@ with benchmark_tab:
 with report_tab:
     st.subheader("Assignment inferences")
     st.markdown("""
-    - Stop-word removal and lowercasing reduce vocabulary noise while preserving topical terms.
-    - Compare stemming and lemmatization against relevance judgments in the Preprocessing & Index tab before choosing a normalization method.
-    - Positional phrase search is more accurate than biword search for three or more terms.
-    - Tolerant retrieval corrects small typographical errors, but aggressive correction can introduce a wrong term.
-    - Limitations are small-corpus timing noise, English-only normalization, and no learned ranking model.
-    - Improvements include larger heterogeneous collections, BM25, a K-gram index, language detection, and relevance feedback.
+    - **Preprocessing:** word normalization helped most. Stemming raised macro recall from 0.878 to 0.967 on the 15 judged queries; joining hyphens gave the best macro F1 (0.673). Stop-word removal shrank the vocabulary and helped lemmatization but did not change stemming results. Lowercasing is applied in every setting.
+    - **Stemming vs lemmatization:** stemming was slightly better (macro F1 0.662 vs 0.651) and much faster to index; the difference comes from one query.
+    - **Phrase queries:** the positional index is more accurate. The biword index returns false positives for three-word phrases, such as J09 for "new york city" and J01 for "inverted index construction".
+    - **Dictionary trees:** the B-tree (height 4) was slightly faster than the balanced BST (height 13) for most lookups; in-memory differences are fractions of a microsecond.
+    - **Tolerant retrieval:** k-gram candidates plus edit distance corrected 31 of 32 test misspellings while comparing about 70 times fewer words than a full scan. Soundex alone corrected 29 of 32. Wildcards use the same k-gram index.
+    - **Limitations:** Boolean AND matching instead of a full ranking model, whole PDFs as single documents, a small set of single-assessor judgments, a simple suffix stemmer, in-memory trees and context-free spelling correction.
+    - **Improvements:** BM25 ranking, passage-level PDF splitting, Porter/Snowball stemming, more independently judged queries with MAP/NDCG, context-sensitive correction, disk-backed B-trees and query expansion.
     """)

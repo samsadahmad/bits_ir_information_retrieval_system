@@ -1,0 +1,5 @@
+Phonetic Matching with Soundex
+
+Phonetic correction finds terms that sound like the query even when they are spelled very differently, which is useful for names of people and places. The Soundex algorithm keeps the first letter of a word, maps the remaining consonants to digits so that similar sounds share a digit (for example b, f, p and v become 1), removes vowels and repeated digits, and pads or truncates the code to four characters. Robert and Rupert both become R163.
+
+Soundex is simple and fast but designed for English surnames; it produces many false matches and misses names whose first letters differ. Metaphone and Double Metaphone use more detailed pronunciation rules.

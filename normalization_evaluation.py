@@ -63,3 +63,35 @@ def evaluate_normalizations(docs, judgments, process):
             "Macro F1": mean(row["F1"] for row in method_rows),
         })
     return rows, summary
+
+
+def evaluate_preprocessing_settings(docs, judgments, process, settings):
+    """Macro precision, recall and F1 and vocabulary size for each preprocessing setting.
+
+    settings is a list of (label, keyword arguments for process).
+    """
+    rows = []
+    for label, options in settings:
+        inverted = defaultdict(set)
+        for doc in docs:
+            for term in set(process(doc["text"], **options)):
+                inverted[term].add(doc["id"])
+        precisions, recalls, f1s = [], [], []
+        for judgment in judgments:
+            words = set(process(judgment["query"], **options))
+            retrieved = set.intersection(*(inverted.get(word, set()) for word in words)) if words else set()
+            relevant = set(judgment["relevant_ids"])
+            hits = len(retrieved & relevant)
+            precision = hits / len(retrieved) if retrieved else 0.0
+            recall = hits / len(relevant)
+            precisions.append(precision)
+            recalls.append(recall)
+            f1s.append(2 * precision * recall / (precision + recall) if precision + recall else 0.0)
+        rows.append({
+            "Setting": label,
+            "Vocabulary size": len(inverted),
+            "Macro precision": mean(precisions),
+            "Macro recall": mean(recalls),
+            "Macro F1": mean(f1s),
+        })
+    return rows

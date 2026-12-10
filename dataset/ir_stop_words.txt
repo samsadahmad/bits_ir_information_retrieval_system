@@ -1,0 +1,5 @@
+Stop Words
+
+Stop words are extremely common words such as the, a, of and to that carry little meaning on their own. Early systems removed them with a stop list to save space and speed up query processing.
+
+Removing stop words can harm phrase queries and some information needs: 'to be or not to be', 'the who' and 'flights to London' all lose meaning without them. Negation words such as not must not be removed blindly. Modern search engines usually keep stop words in the index, rely on compression to make their long postings lists cheap, and use term weighting such as idf so that common words contribute little to the ranking score.

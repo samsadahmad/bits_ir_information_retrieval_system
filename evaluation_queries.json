@@ -1,37 +1,77 @@
 [
   {
-    "query": "rank",
-    "intent": "Find notes primarily about BM25 ranking.",
-    "relevant_ids": ["D09", "D39"]
+    "query": "ranking documents",
+    "intent": "Find notes primarily about how retrieved documents are scored and ranked.",
+    "relevant_ids": ["ir_vector_space_model.docx", "ir_bm25_ranking.docx", "J07"]
   },
   {
     "query": "phrase queries",
-    "intent": "Find notes primarily about phrase queries.",
-    "relevant_ids": ["D06", "D36"]
+    "intent": "Find notes primarily about answering phrase queries.",
+    "relevant_ids": ["ir_phrase_queries_positional_index.docx"]
   },
   {
     "query": "spelling correction",
-    "intent": "Find notes primarily about spelling correction.",
-    "relevant_ids": ["D15", "D45"]
+    "intent": "Find notes primarily about correcting misspelled query terms.",
+    "relevant_ids": ["ir_spelling_correction.txt", "ir_phonetic_matching.txt"]
   },
   {
-    "query": "document frequencies",
-    "intent": "Find notes primarily about document frequency.",
-    "relevant_ids": ["D16", "D46"]
+    "query": "evaluating retrieval",
+    "intent": "Find notes primarily about measuring retrieval effectiveness.",
+    "relevant_ids": ["ir_evaluation_unranked.md", "ir_evaluation_ranked.md"]
   },
   {
-    "query": "positional indexes",
-    "intent": "Find notes primarily about positional indexes.",
-    "relevant_ids": ["D07", "D37"]
+    "query": "index compression",
+    "intent": "Find notes primarily about compressing an index.",
+    "relevant_ids": ["ir_index_compression.txt"]
   },
   {
     "query": "stemming",
-    "intent": "Find notes primarily about stemming.",
-    "relevant_ids": ["D04", "D34"]
+    "intent": "Find notes primarily about stemming algorithms.",
+    "relevant_ids": ["ir_stemming_algorithms.docx"]
   },
   {
-    "query": "use suffix rules",
-    "intent": "Find notes explaining the use of suffix rules for stemming.",
-    "relevant_ids": ["D04", "D34"]
+    "query": "lemmatization",
+    "intent": "Find notes primarily about lemmatization.",
+    "relevant_ids": ["ir_lemmatization.docx"]
+  },
+  {
+    "query": "building indexes",
+    "intent": "Find notes primarily about how an inverted index is built.",
+    "relevant_ids": ["ir_inverted_index_construction.docx", "J01"]
+  },
+  {
+    "query": "wildcard queries",
+    "intent": "Find notes primarily about wildcard queries.",
+    "relevant_ids": ["ir_wildcard_queries.txt"]
+  },
+  {
+    "query": "query expansion",
+    "intent": "Find notes primarily about query expansion and relevance feedback.",
+    "relevant_ids": ["ir_query_expansion_feedback.docx"]
+  },
+  {
+    "query": "crawling web pages",
+    "intent": "Find notes primarily about web crawlers.",
+    "relevant_ids": ["ir_web_crawling.docx"]
+  },
+  {
+    "query": "monte carlo methods",
+    "intent": "Find lectures primarily about Monte Carlo methods for estimating value functions.",
+    "relevant_ids": ["drl_lecture_07_monte_carlo_on_policy.pdf", "drl_lecture_08_monte_carlo_off_policy.pdf"]
+  },
+  {
+    "query": "policy gradient",
+    "intent": "Find lectures primarily about policy gradient and policy optimization methods.",
+    "relevant_ids": ["drl_lecture_12_policy_gradient_methods.pdf", "drl_lecture_13_ppo_rlhf_dpo.pdf"]
+  },
+  {
+    "query": "q learning",
+    "intent": "Find lectures primarily about Q-learning, tabular or deep.",
+    "relevant_ids": ["drl_lecture_09_temporal_difference_learning.pdf", "drl_lecture_11_deep_q_networks.pdf"]
+  },
+  {
+    "query": "deep neural networks course evaluation",
+    "intent": "Find the document describing how the Deep Neural Networks course is evaluated.",
+    "relevant_ids": ["dnn_handout_part3_labs_and_evaluation.docx"]
   }
 ]

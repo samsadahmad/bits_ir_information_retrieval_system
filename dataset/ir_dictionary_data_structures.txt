@@ -1,0 +1,5 @@
+Dictionary Data Structures
+
+The dictionary of an inverted index stores every vocabulary term together with its document frequency and a pointer to its postings list. Two structures are common: hash tables and search trees.
+
+A hash table gives expected constant-time lookup but cannot find terms by prefix, and it must be rebuilt as the vocabulary grows. A binary search tree keeps terms in sorted order, so it supports prefix and range queries, but its height depends on insertion order and it becomes unbalanced unless it is self-balancing. A B-tree stores many keys in each node, so its height is small; one node can match one disk block, which minimizes disk reads when the dictionary does not fit in memory. Search engines frequently use B-tree variants for this reason.

@@ -1,0 +1,5 @@
+Index Compression
+
+Compression reduces the disk space of an index and lets more of it stay in memory. Heaps' law estimates vocabulary size as M = k * T^b, and Zipf's law says the i-th most frequent term has frequency proportional to 1/i, so a few terms have very long postings lists.
+
+Postings lists are compressed by storing gaps between successive document identifiers instead of the identifiers themselves; frequent terms have small gaps. Variable byte encoding stores each gap in as few bytes as possible, using one bit per byte as a continuation flag. Gamma codes are bit-level codes that store the length of a number in unary followed by its offset in binary. The dictionary can be compressed by storing all terms as one long string with pointers, and by blocking and front coding terms that share prefixes.

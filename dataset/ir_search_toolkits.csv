@@ -1,0 +1,6 @@
+Toolkit,Description
+Apache Lucene,"A Java library that provides inverted indexing, analyzers for tokenization and stemming, and BM25 scoring. Most open-source search servers are built on it."
+Elasticsearch,"A distributed search and analytics engine built on Lucene, accessed through a REST API with JSON documents, shards and replicas."
+Apache Solr,"A Lucene-based search server with faceting, highlighting, schema configuration and replication, widely used for enterprise search."
+Terrier,An academic retrieval platform from the University of Glasgow for running experiments with many weighting models on TREC-style test collections.
+Pyserini,A Python toolkit for reproducible retrieval research that wraps Lucene for sparse BM25 search and Faiss for dense retrieval.

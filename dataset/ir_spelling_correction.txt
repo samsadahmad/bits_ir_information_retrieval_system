@@ -1,0 +1,5 @@
+Spelling Correction
+
+Spelling correction helps users whose queries contain typing errors. Isolated-term correction replaces each query word with the closest vocabulary term, usually measured by Levenshtein edit distance: the minimum number of insertions, deletions and substitutions needed to turn one string into another. Damerau-Levenshtein distance also counts a transposition of adjacent characters as a single edit.
+
+Comparing a misspelled word with every vocabulary term is slow, so systems first collect candidates that share character k-grams with the query word, filter them with the Jaccard coefficient, and compute edit distance only for the remaining candidates. Context-sensitive correction also considers neighbouring words, so that 'flew form heathrow' becomes 'flew from heathrow' even though form is a valid word. Search engines often show the correction as a 'Did you mean' suggestion rather than replacing the query.
